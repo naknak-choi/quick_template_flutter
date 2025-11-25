@@ -1,0 +1,76 @@
+# Flutter 웹 앱을 위한 Dockerfile
+FROM ubuntu:22.04
+
+# 환경 변수 설정
+ENV DEBIAN_FRONTEND=noninteractive
+ENV FLUTTER_VERSION=3.16.0
+
+# 필수 패키지 설치
+RUN apt-get update && apt-get install -y \
+    curl \
+    git \
+    unzip \
+    xz-utils \
+    zip \
+    libglu1-mesa \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# 비-root 사용자 생성
+RUN useradd -m -s /bin/bash flutter && \
+    mkdir -p /opt/flutter && \
+    chown -R flutter:flutter /opt
+
+# Flutter SDK 설치
+RUN cd /opt && \
+    curl -L https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz -o flutter.tar.xz && \
+    tar xf flutter.tar.xz && \
+    rm flutter.tar.xz && \
+    chown -R flutter:flutter /opt/flutter
+
+# Flutter 경로 추가
+ENV PATH="/opt/flutter/bin:${PATH}"
+
+# Git safe.directory 설정 및 Flutter doctor 실행 (비-root 사용자로)
+USER flutter
+RUN git config --global --add safe.directory /opt/flutter && \
+    flutter doctor
+
+# 작업 디렉토리 설정 및 소유권 변경
+USER root
+WORKDIR /app
+RUN chown -R flutter:flutter /app
+
+# pubspec.yaml 복사
+COPY --chown=flutter:flutter pubspec.yaml ./
+
+# 기본 Flutter 프로젝트 생성 (웹 플랫폼 포함)
+USER flutter
+RUN flutter create . --platforms web
+
+# 의존성 설치
+RUN flutter pub get
+
+# 소스 코드 복사
+USER root
+COPY --chown=flutter:flutter lib/ ./lib/
+
+# Flutter 웹 빌드 (비-root 사용자로)
+USER flutter
+RUN flutter config --enable-web && \
+    flutter build web --release && \
+    ls -la /app/build/web/ && \
+    test -f /app/build/web/index.html || (echo "ERROR: index.html not found!" && exit 1)
+
+# 웹 서버 실행을 위한 포트 노출
+EXPOSE 8080
+
+# 웹 서버 실행 (Python의 간단한 HTTP 서버 사용)
+USER root
+RUN apt-get update && apt-get install -y python3 && \
+    rm -rf /var/lib/apt/lists/*
+
+# 비-root 사용자로 서버 실행
+USER flutter
+CMD ["python3", "-m", "http.server", "8080", "--directory", "/app/build/web"]
+
